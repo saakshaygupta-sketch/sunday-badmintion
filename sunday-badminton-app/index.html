@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sunday Badminton</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #0a0f1e;
+        color: #e2e8f0;
+      }
+    </style>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script>
+        window.storage = {
+            get: async (key) => ({ value: localStorage.getItem(key) }),
+            set: async (key, value) => { try { localStorage.setItem(key, value); } catch(e) {} }
+        };
+    </script>
+    
+    <script type="text/babel">
+const { useState, useEffect } = React;
+
+const ADMIN_PASS = "Smash123456";
+const MAX_PLAYERS = 16;
+const STORAGE_KEY = "sunday_badminton_v3";
+
+const UPI_ID = "7838039297@pthdfc";
+const UPI_NAME = "KHUSHI DUA";
+
+const LEVELS = [
+  { id: "beginner", label: "Beginner", emoji: "🌱", color: "#22c55e" },
+  { id: "inter", label: "Inter", emoji: "⚡", color: "#3b82f6" },
+  { id: "inter_plus", label: "Inter +", emoji: "🔥", color: "#f59e0b" },
+  { id: "advance", label: "Advance", emoji: "👑", color: "#a855f7" },
+];
+
+const PRICING = [
+  { id: "own", label: "Own Shuttle", price: 150, desc: "Bring your own shuttle", emoji: "🏸" },
+  { id: "shuttle", label: "Court Shuttle", price: 200, desc: "Mavis 350 provided", emoji: "🪶" },
+];
+
+const TIME_SLOTS = Array.from({ length: 37 }, (_, i) => {
+  const m = 5 * 60 + i * 30, h = Math.floor(m / 60), min = m % 60;
+  const ampm = h < 12 ? "AM" : "PM", h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  return { value: `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`, label: `${h12}:${String(min).padStart(2, "0")} ${ampm}` };
+});
+
+function buildCourts(players) {
+  const courts = []; let num = 1;
+  LEVELS.forEach(lv => {
+    const g = players.filter(p => p.level === lv.id);
+    for (let i = 0; i < g.length; i += 4)
+      courts.push({ num: num++, level: lv, players: g.slice(i, i + 4) });
+  });
+  return courts;
+}
+
+const inp = (err) => ({
+  width: "100%", boxSizing: "border-box", padding: "12px 14px",
+  background: "#1e293b", border: `1.5px solid ${err ? "#ef4444" : "#334155"}`,
+  borderRadius: 10, color: "#e2e8f0", fontSize: 15, outline: "none", fontFamily: "inherit",
+});
+
+// QR code generated via qrserver API from the UPI ID
+function UPIQRCode({ upiId, amount }) {
+  const upiUrl = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(UPI_NAME)}${amount ? `&am=${amount}` : ""}&cu=INR`;
+  const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUrl)}&bgcolor=ffffff&color=000000&margin=10`;
+  return (
+    <div style={{ textAlign: "center" }}>
+      {/* QR Code */}
+      <div style={{
+        background: "#fff", borderRadius: 16, padding: 12, display: "inline-block",
+        boxShadow: "0 4px 24px #000a", border: "3px solid #22c55e33", marginBottom: 12,
+      }}>
+        <img
+          src={qrSrc}
+          alt="UPI QR Code"
+          width={180}
+          height={180}
+          style={{ display: "block", borderRadius: 8 }}
+          onError={e => { e.target.style.display = "none"; }}
+        />
+      </div>
+      {/* UPI ID row */}
+      <div style={{
+        background: "#1e293b", borderRadius: 10, padding: "10px 16px",
+        display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+        border: "1px solid #334155", marginBottom: 4,
+      }}>
+        <div>
+          <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase", letterSpacing: 1, marginBottom: 2 }}>UPI ID</div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: "#e2e8f0", letterSpacing: 0.3 }}>{upiId}</div>
+        </div>
+        <CopyButton text={upiId} />
+      </div>
+      <div style={{ fontSize: 11, color: "#475569", marginTop: 6 }}>
+        Scan with GPay · PhonePe · Paytm · BHIM
+      </div>
+    </div>
+  );
+}
+
+function CopyButton({ text }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+  return (
+    <button onClick={copy} style={{
+      background: copied ? "#22c55e20" : "#0f172a",
+      border: `1px solid ${copied ? "#22c55e55" : "#334155"}`,
+      borderRadius: 8, padding: "6px 12px", color: copied ? "#22c55e" : "#64748b",
+      fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+      whiteSpace: "nowrap", transition: "all .2s",
+    }}>
+      {copied ? "✓ Copied" : "Copy"}
+    </button>
+  );
+}
+
+function App() {
+  const [players, setPlayers] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [tab, setTab] = useState("join");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [time, setTime] = useState("");
+  const [level, setLevel] = useState("");
+  const [pricing, setPricing] = useState("");
+  const [errors, setErrors] = useState({});
+  const [done, setDone] = useState(false);
+  const [adminMode, setAdminMode] = useState(false);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [adminPw, setAdminPw] = useState("");
+  const [adminErr, setAdminErr] = useState("");
+  const [showPayModal, setShowPayModal] = useState(null);
+  const [screenshotMsg, setScreenshotMsg] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try { const r = await window.storage.get(STORAGE_KEY); if (r?.value) setPlayers(JSON.parse(r.value)); }
+      catch (_) { }
+      setLoaded(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    window.storage.set(STORAGE_KEY, JSON.stringify(players)).catch(() => { });
+  }, [players, loaded]);
+
+  const courts = buildCourts(players);
+  const slotsLeft = MAX_PLAYERS - players.length;
+  const isFull = slotsLeft <= 0;
+  const slotColor = slotsLeft <= 2 ? "#ef4444" : slotsLeft <= 6 ? "#f59e0b" : "#22c55e";
+
+  const validate = () => {
+    const e = {};
+    if (!name.trim()) e.name = "Enter your name";
+    if (!phone.trim()) e.phone = "Enter your phone number";
+    else if (!/^\d{7,15}$/.test(phone.replace(/[\s\-+()]/g, ""))) e.phone = "Enter a valid number";
+    if (!time) e.time = "Select your play time";
+    if (!level) e.level = "Pick your level";
+    if (!pricing) e.pricing = "Choose your shuttle option";
+    return e;
+  };
+
+  const handleJoin = () => {
+    if (isFull) return;
+    const e = validate();
+    if (Object.keys(e).length) { setErrors(e); return; }
+    const dupName = players.find(p => p.name.trim().toLowerCase() === name.trim().toLowerCase());
+    const dupPhone = players.find(p => p.phone.replace(/\s/g, "") === phone.trim().replace(/\s/g, ""));
+    if (dupName) { setErrors(v => ({ ...v, name: "Name already registered!" })); return; }
+    if (dupPhone) { setErrors(v => ({ ...v, phone: "Number already registered!" })); return; }
+    const tl = TIME_SLOTS.find(t => t.value === time)?.label || time;
+    const pr = PRICING.find(p => p.id === pricing);
+    setPlayers(p => [...p, {
+      id: Date.now(), name: name.trim(), phone: phone.trim(),
+      time, timeLabel: tl, level, pricing,
+      pricingLabel: pr.label, price: pr.price, paid: false, screenshot: false,
+    }]);
+    setName(""); setPhone(""); setTime(""); setLevel(""); setPricing(""); setErrors({});
+    setDone(true);
+    setTimeout(() => { setDone(false); setTab("players"); }, 1500);
+  };
+
+  const remove = (id) => setPlayers(p => p.filter(x => x.id !== id));
+  const markPaid = (id) => setPlayers(p => p.map(x => x.id === id ? { ...x, paid: true } : x));
+  const markScreenshot = (id) => {
+    setPlayers(p => p.map(x => x.id === id ? { ...x, screenshot: true } : x));
+    setShowPayModal(null);
+    setScreenshotMsg("✅ Screenshot marked as shared!");
+    setTimeout(() => setScreenshotMsg(""), 3000);
+  };
+
+  const adminLogin = () => {
+    if (adminPw === ADMIN_PASS) { setAdminMode(true); setShowAdminModal(false); setAdminPw(""); setAdminErr(""); }
+    else setAdminErr("Wrong password");
+  };
+
+  if (!loaded) return (
+    <div style={{ minHeight: "100vh", background: "#0a0f1e", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <span style={{ fontSize: 40 }}>🏸</span>
+    </div>
+  );
+
+  const payPlayer = players.find(p => p.id === showPayModal);
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#0a0f1e", fontFamily: "system-ui,sans-serif", color: "#e2e8f0" }}>
+
+      {/* HEADER */}
+      <div style={{ background: "#0d1424", borderBottom: "2px solid #22c55e33", padding: "14px 16px 0", position: "sticky", top: 0, zIndex: 10 }}>
+        <div style={{ maxWidth: 480, margin: "0 auto" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+            <span style={{ fontSize: 28 }}>🏸</span>
+            <div>
+              <div style={{ fontSize: 18, fontWeight: 900, color: "#22c55e" }}>Sunday Badminton</div>
+              <div style={{ fontSize: 11, color: "#475569" }}>Who's playing today?</div>
+            </div>
+            <div style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+              <div style={{ background: slotColor + "20", border: `1px solid ${slotColor}44`, borderRadius: 20, padding: "3px 12px", fontSize: 12, fontWeight: 800, color: slotColor }}>
+                {isFull ? "🔴 FULL" : `${slotsLeft} slot${slotsLeft !== 1 ? "s" : ""} left`}
+              </div>
+              {adminMode ? (
+                <button onClick={() => setAdminMode(false)} style={{ background: "#ef444415", border: "1px solid #ef444433", borderRadius: 6, padding: "2px 10px", color: "#ef4444", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 700 }}>
+                  Exit Admin
+                </button>
+              ) : (
+                <button onClick={() => setShowAdminModal(true)} style={{ background: "transparent", border: "1px solid #1e293b", borderRadius: 6, padding: "2px 10px", color: "#334155", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+                  🔑 Admin
+                </button>
+              )}
+            </div>
+          </div>
+          <div style={{ height: 6, background: "#1e293b", borderRadius: 99, marginBottom: 6, overflow: "hidden" }}>
+            <div style={{ height: "100%", width: `${(players.length / MAX_PLAYERS) * 100}%`, background: `linear-gradient(90deg,#22c55e,${slotColor})`, borderRadius: 99, transition: "width .4s" }} />
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#334155", marginBottom: 10 }}>
+            <span>{players.length} joined</span><span>{MAX_PLAYERS} total slots</span>
+          </div>
+          <div style={{ display: "flex" }}>
+            {[
+              { id: "join", label: "✏️ Join" },
+              { id: "players", label: `👥 Players (${players.length})` },
+              { id: "courts", label: `🏟️ Courts (${courts.length})` },
+            ].map(t => (
+              <button key={t.id} onClick={() => setTab(t.id)} style={{
+                flex: 1, padding: "9px 4px", border: "none", cursor: "pointer", background: "transparent",
+                borderBottom: tab === t.id ? "3px solid #22c55e" : "3px solid transparent",
+                color: tab === t.id ? "#22c55e" : "#475569",
+                fontWeight: 700, fontSize: 12, fontFamily: "inherit", transition: "all .2s",
+              }}>{t.label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px 16px 60px" }}>
+
+        {/* PRICING BANNER */}
+        {tab === "join" && !done && !isFull && (
+          <div style={{ background: "#0f172a", border: "1px solid #22c55e22", borderRadius: 14, padding: "14px 16px", marginBottom: 18 }}>
+            <div style={{ fontSize: 12, fontWeight: 800, color: "#22c55e", letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>
+              💰 Court Pricing (per hour)
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div style={{ background: "#1e293b", borderRadius: 10, padding: 12, border: "1px solid #334155" }}>
+                <div style={{ fontSize: 20, marginBottom: 4 }}>🏸</div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: "#e2e8f0" }}>Own Shuttle</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#22c55e", margin: "4px 0" }}>₹150<span style={{ fontSize: 11, color: "#475569", fontWeight: 400 }}>/hr</span></div>
+                <div style={{ fontSize: 11, color: "#64748b" }}>Bring your own</div>
+              </div>
+              <div style={{ background: "#1e293b", borderRadius: 10, padding: 12, border: "1px solid #334155" }}>
+                <div style={{ fontSize: 20, marginBottom: 4 }}>🪶</div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: "#e2e8f0" }}>Court Shuttle</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#f59e0b", margin: "4px 0" }}>₹200<span style={{ fontSize: 11, color: "#475569", fontWeight: 400 }}>/hr</span></div>
+                <div style={{ fontSize: 11, color: "#64748b" }}>Mavis 350 provided</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* JOIN */}
+        {tab === "join" && (
+          done ? (
+            <div style={{ textAlign: "center", padding: "80px 20px" }}>
+              <div style={{ fontSize: 60 }}>🎉</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#22c55e", marginTop: 12 }}>You're in!</div>
+              <div style={{ color: "#64748b", marginTop: 6 }}>Check the players list…</div>
+            </div>
+          ) : isFull ? (
+            <div style={{ textAlign: "center", padding: "80px 20px" }}>
+              <div style={{ fontSize: 60 }}>🔴</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#ef4444", marginTop: 12 }}>All 16 Slots Full!</div>
+              <div style={{ color: "#64748b", marginTop: 6 }}>Ask the admin to free a slot.</div>
+            </div>
+          ) : (
+            <div style={{ background: "#0f172a", borderRadius: 16, border: "1px solid #1e293b", padding: 22 }}>
+
+              {/* Name */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", marginBottom: 7 }}>👤 Your Name</label>
+                <input value={name} placeholder="e.g. Arjun"
+                  onChange={e => { setName(e.target.value); setErrors(v => ({ ...v, name: null })); }}
+                  style={inp(errors.name)} />
+                {errors.name && <div style={{ color: "#ef4444", fontSize: 12, marginTop: 5 }}>⚠️ {errors.name}</div>}
+              </div>
+
+              {/* Phone */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", marginBottom: 7 }}>
+                  📱 Phone <span style={{ color: "#475569", fontSize: 10, textTransform: "none", letterSpacing: 0, fontWeight: 400 }}>(only visible to admin)</span>
+                </label>
+                <input type="tel" value={phone} placeholder="e.g. 9876543210"
+                  onChange={e => { setPhone(e.target.value); setErrors(v => ({ ...v, phone: null })); }}
+                  style={inp(errors.phone)} />
+                {errors.phone && <div style={{ color: "#ef4444", fontSize: 12, marginTop: 5 }}>⚠️ {errors.phone}</div>}
+              </div>
+
+              {/* Time */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", marginBottom: 7 }}>🕐 Play Time</label>
+                <select value={time} onChange={e => { setTime(e.target.value); setErrors(v => ({ ...v, time: null })); }}
+                  style={{
+                    ...inp(errors.time), appearance: "none", WebkitAppearance: "none", cursor: "pointer",
+                    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2364748b' d='M6 8L1 3h10z'/%3E%3C/svg%3E")`,
+                    backgroundRepeat: "no-repeat", backgroundPosition: "right 14px center", paddingRight: 36
+                  }}>
+                  <option value="">Select time…</option>
+                  {TIME_SLOTS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+                {errors.time && <div style={{ color: "#ef4444", fontSize: 12, marginTop: 5 }}>⚠️ {errors.time}</div>}
+              </div>
+
+              {/* Level */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 }}>🏸 Your Level</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  {LEVELS.map(lv => (
+                    <button key={lv.id} onClick={() => { setLevel(lv.id); setErrors(v => ({ ...v, level: null })); }} style={{
+                      padding: "13px 10px", borderRadius: 12, cursor: "pointer", textAlign: "center",
+                      background: level === lv.id ? lv.color + "22" : "#1e293b",
+                      border: level === lv.id ? `2px solid ${lv.color}` : "2px solid #334155",
+                      transition: "all .15s", fontFamily: "inherit",
+                    }}>
+                      <div style={{ fontSize: 22, marginBottom: 3 }}>{lv.emoji}</div>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: level === lv.id ? lv.color : "#64748b" }}>{lv.label}</div>
+                    </button>
+                  ))}
+                </div>
+                {errors.level && <div style={{ color: "#ef4444", fontSize: 12, marginTop: 6 }}>⚠️ {errors.level}</div>}
+              </div>
+
+              {/* Pricing */}
+              <div style={{ marginBottom: 22 }}>
+                <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 }}>💰 Shuttle Option</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  {PRICING.map(pr => (
+                    <button key={pr.id} onClick={() => { setPricing(pr.id); setErrors(v => ({ ...v, pricing: null })); }} style={{
+                      padding: "14px 10px", borderRadius: 12, cursor: "pointer", textAlign: "center",
+                      background: pricing === pr.id ? "#22c55e22" : "#1e293b",
+                      border: pricing === pr.id ? "2px solid #22c55e" : "2px solid #334155",
+                      transition: "all .15s", fontFamily: "inherit",
+                    }}>
+                      <div style={{ fontSize: 24, marginBottom: 4 }}>{pr.emoji}</div>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: pricing === pr.id ? "#22c55e" : "#64748b" }}>{pr.label}</div>
+                      <div style={{ fontSize: 16, fontWeight: 900, color: pricing === pr.id ? "#22c55e" : "#94a3b8", marginTop: 4 }}>₹{pr.price}<span style={{ fontSize: 10, fontWeight: 400, color: "#475569" }}>/hr</span></div>
+                      <div style={{ fontSize: 10, color: "#475569", marginTop: 2 }}>{pr.desc}</div>
+                    </button>
+                  ))}
+                </div>
+                {errors.pricing && <div style={{ color: "#ef4444", fontSize: 12, marginTop: 6 }}>⚠️ {errors.pricing}</div>}
+              </div>
+
+              <button onClick={handleJoin} style={{
+                width: "100%", padding: 15, background: "linear-gradient(135deg,#16a34a,#22c55e)",
+                border: "none", borderRadius: 12, color: "#fff", fontSize: 16, fontWeight: 900,
+                letterSpacing: 1, cursor: "pointer", boxShadow: "0 4px 20px #22c55e33", fontFamily: "inherit",
+              }}>🏸 I'm Playing!</button>
+            </div>
+          )
+        )}
+
+        {/* PLAYERS */}
+        {tab === "players" && (
+          players.length === 0 ? (
+            <div style={{ textAlign: "center", padding: 56, color: "#475569" }}>
+              <div style={{ fontSize: 44, marginBottom: 12 }}>👥</div>No players yet!
+            </div>
+          ) : (
+            <>
+              {screenshotMsg && (
+                <div style={{ background: "#22c55e18", border: "1px solid #22c55e44", borderRadius: 10, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: "#22c55e", fontWeight: 700 }}>
+                  {screenshotMsg}
+                </div>
+              )}
+              {LEVELS.map(lv => {
+                const g = players.filter(p => p.level === lv.id);
+                if (!g.length) return null;
+                return (
+                  <div key={lv.id} style={{ marginBottom: 24 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, paddingBottom: 6, borderBottom: `1px solid ${lv.color}22` }}>
+                      <span>{lv.emoji}</span>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: lv.color, textTransform: "uppercase", letterSpacing: 0.8 }}>{lv.label}</span>
+                      <span style={{ fontSize: 12, color: "#475569" }}>· {g.length}</span>
+                    </div>
+                    {g.map((p, i) => (
+                      <div key={p.id} style={{ background: "#0f172a", border: `1px solid ${lv.color}18`, borderLeft: `4px solid ${lv.color}`, borderRadius: 10, padding: "12px 14px", marginBottom: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                          <div style={{ width: 34, height: 34, borderRadius: "50%", background: lv.color + "22", border: `2px solid ${lv.color}44`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 900, color: lv.color, flexShrink: 0 }}>
+                            {i + 1}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              {p.name}
+                              <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 20, background: p.paid ? "#22c55e20" : "#ef444420", border: `1px solid ${p.paid ? "#22c55e44" : "#ef444444"}`, color: p.paid ? "#22c55e" : "#ef4444" }}>
+                                {p.paid ? "✓ Paid" : "Unpaid"}
+                              </span>
+                              {p.screenshot && (
+                                <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 20, background: "#3b82f620", border: "1px solid #3b82f644", color: "#3b82f6" }}>
+                                  📸 SS sent
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b", marginTop: 3 }}>
+                              🕐 {p.timeLabel} &nbsp;·&nbsp;
+                              <span style={{ color: p.price === 150 ? "#22c55e" : "#f59e0b" }}>
+                                {p.pricing === "own" ? "🏸" : "🪶"} ₹{p.price}/hr
+                              </span>
+                            </div>
+                            {adminMode && (
+                              <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>📱 {p.phone}</div>
+                            )}
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 5, flexShrink: 0 }}>
+                            {!p.paid && (
+                              <button onClick={() => setShowPayModal(p.id)} style={{ background: "#22c55e20", border: "1px solid #22c55e44", borderRadius: 6, padding: "4px 10px", color: "#22c55e", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 700, whiteSpace: "nowrap" }}>
+                                Pay ₹{p.price}
+                              </button>
+                            )}
+                            {adminMode && (
+                              <>
+                                {!p.paid && (
+                                  <button onClick={() => markPaid(p.id)} style={{ background: "#3b82f620", border: "1px solid #3b82f644", borderRadius: 6, padding: "4px 10px", color: "#3b82f6", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 700 }}>
+                                    Mark Paid
+                                  </button>
+                                )}
+                                <button onClick={() => remove(p.id)} style={{ background: "#ef444415", border: "1px solid #ef444430", borderRadius: 6, padding: "4px 10px", color: "#ef4444", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 700 }}>
+                                  Remove
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )
+        )}
+
+        {/* COURTS */}
+        {tab === "courts" && (
+          players.length === 0 ? (
+            <div style={{ textAlign: "center", padding: 56, color: "#475569" }}>
+              <div style={{ fontSize: 44, marginBottom: 12 }}>🏟️</div>No players yet!
+            </div>
+          ) : (
+            <>
+              {courts.map((court, ci) => (
+                <div key={ci} style={{ background: "#0f172a", borderRadius: 16, marginBottom: 16, border: `1px solid ${court.level.color}22`, borderTop: `4px solid ${court.level.color}`, padding: "16px 16px 12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ background: court.level.color + "22", border: `2px solid ${court.level.color}55`, borderRadius: 8, padding: "3px 12px", fontSize: 13, fontWeight: 900, color: court.level.color }}>
+                        COURT {court.num}
+                      </div>
+                      <span>{court.level.emoji}</span>
+                      <span style={{ fontSize: 12, color: court.level.color, fontWeight: 700 }}>{court.level.label}</span>
+                    </div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: court.players.length === 4 ? "#22c55e" : "#f59e0b", background: court.players.length === 4 ? "#22c55e18" : "#f59e0b18", border: `1px solid ${court.players.length === 4 ? "#22c55e33" : "#f59e0b33"}`, borderRadius: 20, padding: "3px 10px" }}>
+                      {court.players.length}/4 {court.players.length === 4 ? "✓ FULL" : "OPEN"}
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {[0, 1, 2, 3].map(slot => {
+                      const p = court.players[slot];
+                      return (
+                        <div key={slot} style={{ background: p ? court.level.color + "10" : "#1e293b22", border: `1.5px dashed ${p ? court.level.color + "44" : "#1e293b"}`, borderRadius: 10, padding: "10px 12px", minHeight: 64, display: "flex", flexDirection: "column", gap: 3, justifyContent: "center" }}>
+                          {p ? (
+                            <>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <div style={{ width: 26, height: 26, borderRadius: "50%", flexShrink: 0, background: court.level.color + "22", border: `2px solid ${court.level.color}55`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 900, color: court.level.color }}>
+                                  {p.name.charAt(0).toUpperCase()}
+                                </div>
+                                <span style={{ fontSize: 13, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+                              </div>
+                              <div style={{ fontSize: 10, color: "#475569" }}>🕐 {p.timeLabel}</div>
+                              <div style={{ fontSize: 10, color: p.price === 150 ? "#22c55e" : "#f59e0b" }}>{p.pricing === "own" ? "🏸" : "🪶"} ₹{p.price}/hr</div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: p.paid ? "#22c55e" : "#ef4444" }}>{p.paid ? "✓ Paid" : "⏳ Unpaid"}</div>
+                            </>
+                          ) : (
+                            <span style={{ fontSize: 12, color: "#1e3a5f", fontStyle: "italic" }}>Empty</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              <div style={{ textAlign: "center", fontSize: 12, color: "#334155", marginTop: 4 }}>4 players per court · sorted by level</div>
+            </>
+          )
+        )}
+      </div>
+
+      {/* PAY MODAL */}
+      {showPayModal && payPlayer && (
+        <div onClick={() => setShowPayModal(null)} style={{ position: "fixed", inset: 0, background: "#000000cc", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: "#0f172a", borderRadius: 18, border: "1px solid #1e293b", padding: 24, width: "100%", maxWidth: 360, maxHeight: "90vh", overflowY: "auto" }}>
+
+            {/* Header */}
+            <div style={{ fontSize: 16, fontWeight: 900, color: "#22c55e", marginBottom: 2 }}>💰 Pay Court Fee</div>
+            <div style={{ fontSize: 13, color: "#64748b", marginBottom: 18 }}>
+              Hi <strong style={{ color: "#e2e8f0" }}>{payPlayer.name}</strong>, please pay your court fee
+            </div>
+
+            {/* Amount */}
+            <div style={{ background: "#1e293b", borderRadius: 12, padding: "14px", marginBottom: 18, textAlign: "center" }}>
+              <div style={{ fontSize: 13, color: "#64748b", marginBottom: 4 }}>{payPlayer.pricing === "own" ? "🏸 Own Shuttle" : "🪶 Court Shuttle (Mavis 350)"}</div>
+              <div style={{ fontSize: 36, fontWeight: 900, color: "#22c55e" }}>₹{payPlayer.price}<span style={{ fontSize: 14, color: "#475569", fontWeight: 400 }}>/hr</span></div>
+            </div>
+
+            {/* QR Code + UPI ID */}
+            <div style={{ background: "#1e293b", borderRadius: 14, padding: "18px 16px", marginBottom: 18, border: "1px solid #334155" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: 1, marginBottom: 14, textAlign: "center" }}>
+                📲 Scan & Pay
+              </div>
+              <UPIQRCode upiId={UPI_ID} amount={payPlayer.price} />
+              {/* Recipient name */}
+              <div style={{ textAlign: "center", marginTop: 10, fontSize: 12, color: "#64748b" }}>
+                Pay to &nbsp;<strong style={{ color: "#e2e8f0" }}>{UPI_NAME}</strong>
+              </div>
+            </div>
+
+            {/* Accepted apps */}
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 16, flexWrap: "wrap" }}>
+              {["GPay", "PhonePe", "Paytm", "BHIM"].map(app => (
+                <span key={app} style={{ fontSize: 11, background: "#1e293b", border: "1px solid #334155", borderRadius: 20, padding: "3px 10px", color: "#64748b" }}>{app}</span>
+              ))}
+            </div>
+
+            {/* Screenshot reminder */}
+            <div style={{ fontSize: 12, color: "#f59e0b", background: "#f59e0b10", border: "1px solid #f59e0b22", borderRadius: 8, padding: "8px 12px", marginBottom: 16 }}>
+              📸 After paying, share the screenshot in the WhatsApp group or with the admin.
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => markScreenshot(payPlayer.id)} style={{ flex: 1, padding: 12, background: "linear-gradient(135deg,#16a34a,#22c55e)", border: "none", borderRadius: 10, color: "#fff", fontWeight: 800, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}>
+                📸 Screenshot Shared
+              </button>
+              <button onClick={() => setShowPayModal(null)} style={{ flex: 1, padding: 12, background: "#1e293b", border: "1px solid #334155", borderRadius: 10, color: "#94a3b8", fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+                Later
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN MODAL */}
+      {showAdminModal && (
+        <div onClick={() => { setShowAdminModal(false); setAdminPw(""); setAdminErr(""); }}
+          style={{ position: "fixed", inset: 0, background: "#000000bb", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: "#0f172a", borderRadius: 18, border: "1px solid #1e293b", padding: 24, width: "100%", maxWidth: 320 }}>
+            <div style={{ fontSize: 16, fontWeight: 800, color: "#94a3b8", marginBottom: 4 }}>🔑 Admin Login</div>
+            <div style={{ fontSize: 12, color: "#475569", marginBottom: 16 }}>Enter password to manage players</div>
+            <input type="password" value={adminPw} placeholder="Password" autoFocus
+              onChange={e => { setAdminPw(e.target.value); setAdminErr(""); }}
+              onKeyDown={e => e.key === "Enter" && adminLogin()}
+              style={{ ...inp(adminErr), marginBottom: 8 }} />
+            {adminErr && <div style={{ color: "#ef4444", fontSize: 12, marginBottom: 8 }}>⚠️ {adminErr}</div>}
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={adminLogin} style={{ flex: 1, padding: 12, background: "#22c55e", border: "none", borderRadius: 10, color: "#fff", fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Login</button>
+              <button onClick={() => { setShowAdminModal(false); setAdminPw(""); setAdminErr(""); }}
+                style={{ flex: 1, padding: 12, background: "#1e293b", border: "1px solid #334155", borderRadius: 10, color: "#94a3b8", fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <style>{`
+        input::placeholder { color: #2d3f55; }
+        input:focus, select:focus { border-color: #22c55e !important; box-shadow: 0 0 0 3px #22c55e15; }
+        select option { background: #1e293b; color: #e2e8f0; }
+        button:active { opacity: 0.75; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      `}</style>
+    </div>
+  );
+}
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
